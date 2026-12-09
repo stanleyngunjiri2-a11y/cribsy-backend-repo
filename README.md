@@ -6,12 +6,12 @@ Flask REST API for a property-rental platform. It supports tenant and landlord a
 
 - Registration and two-step sign-in with email verification codes
 - Password-reset tokens
-- JWT authentication with tenant, landlord, and admin roles
+- JWT authentication with tenant, landlord, admin, and superadmin roles
 - Public property search and property details
 - Landlord dashboards, properties, tenants, tenancies, and rent payments
 - Tenant dashboards, tenancy details, rent history, and maintenance requests
 - Maintenance status updates and optional maintenance photos
-- Admin dashboards, user suspension, and property approval
+- Admin and superadmin dashboards, account management, and property approval
 - Cloudinary image uploads
 - OpenAPI 3 specification
 
@@ -182,6 +182,20 @@ Validation errors may include field-specific details:
 
 The complete request and response specification is in [docs/openapi.yaml](docs/openapi.yaml).
 
+### Administrator and superadmin roles
+
+Admins can review and approve properties and suspend or reactivate tenant and landlord accounts. Superadmins can also view and manage administrator accounts. Neither role can suspend its own account, and superadmin accounts cannot be suspended through the API. Public registration only creates tenant and landlord accounts.
+
+To establish the first superadmin, use an existing administrator account and promote it directly in PostgreSQL as the database owner:
+
+```sql
+UPDATE users
+SET role = 'superadmin'
+WHERE email = 'admin@example.com' AND role = 'admin';
+```
+
+The role uses the existing `users.role` string column, so this change does not require a schema migration.
+
 ## API Documentation
 
 The interactive Swagger UI is served at [`http://localhost:5555/api/docs`](http://localhost:5555/api/docs), and the OpenAPI specification is served at [`http://localhost:5555/api/openapi.yaml`](http://localhost:5555/api/openapi.yaml). The source specification is [docs/openapi.yaml](docs/openapi.yaml).
@@ -208,7 +222,7 @@ POST /api/uploads/image
 Content-Type: multipart/form-data
 ```
 
-Use the multipart field name `file`. The maximum size is 2 MB. Set all three Cloudinary environment variables before uploading.
+Use the multipart field name `file`. The maximum image size is 6 MB. Set all three Cloudinary environment variables before uploading.
 
 The returned `url` can be:
 
