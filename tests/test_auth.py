@@ -147,3 +147,124 @@ def test_update_profile_rejects_an_email_already_in_use(client):
 
     assert response.status_code == 400
     assert "email" in response.get_json()["fields"]
+
+
+def test_google_login_requires_configuration(client, app):
+    app.config["GOOGLE_CLIENT_ID"] = ""
+    response = client.post("/api/auth/google", json={"id_token": "example"})
+    assert response.status_code == 503
+
+
+def test_google_login_rejects_missing_token(client, app):
+    app.config["GOOGLE_CLIENT_ID"] = "test-google-client-id"
+    response = client.post("/api/auth/google", json={})
+    assert response.status_code == 400
+
+
+def test_google_login_creates_account_and_starts_email_verification(
+    client, app, monkeypatch
+):
+    from app.routes import auth
+
+    app.config["GOOGLE_CLIENT_ID"] = "test-google-client-id"
+    monkeypatch.setattr(
+        auth,
+        "verify_google_id_token",
+        lambda token, audience: {
+            "email": "google-user@example.com",
+            "email_verified": True,
+            "name": "Google User",
+        },
+    )
+
+    response = client.post(
+        "/api/auth/google",
+        json={
+            "id_token": "mock-google-token",
+            "role": "tenant",
+            "phone": "0712345678",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.get_json()["verification_required"] is True
+    assert response.get_json()["email"] == "google-user@example.com"
+
+    user = User.query.filter_by(email="google-user@example.com").first()
+    assert user is not None
+    assert user.role == "tenant"
+    assert user.phone == "0712345678"
+
+
+def test_google_login_rejects_unverified_google_email(
+    client, app, monkeypatch
+):
+    from app.routes import auth
+
+    app.config["GOOGLE_CLIENT_ID"] = "test-google-client-id"
+    monkeypatch.setattr(
+        auth,
+        "verify_google_id_token",
+        lambda token, audience: {
+            "email": "unverified@example.com",
+            "email_verified": False,
+            "name": "Unverified User",
+        },
+    )
+
+    response = client.post(
+        "/api/auth/google",
+        json={
+            "id_token": "mock-google-token",
+            "role": "tenant",
+            "phone": "0712345678",
+        },
+    )
+
+    assert response.status_code == 401
+    assert User.query.filter_by(email="unverified@example.com").first() is None
+
+
+def test_google_login_rejects_invalid_token(client, app, monkeypatch):
+    from app.routes import auth
+
+    app.config["GOOGLE_CLIENT_ID"] = "test-google-client-id"
+
+    def invalid_token(*args, **kwargs):
+        raise ValueError("Invalid token")
+
+    monkeypatch.setattr(auth, "verify_google_id_token", invalid_token)
+
+    response = client.post(
+        "/api/auth/google",
+        json={"id_token": "invalid-token"},
+    )
+
+    assert response.status_code == 401
+
+
+def test_google_login_rejects_suspended_existing_account(
+    client, app, monkeypatch
+):
+    from app.routes import auth
+
+    user = make_user(status="suspended")
+    user.email = "suspended-google@example.com"
+    app.config["GOOGLE_CLIENT_ID"] = "test-google-client-id"
+
+    monkeypatch.setattr(
+        auth,
+        "verify_google_id_token",
+        lambda token, audience: {
+            "email": user.email,
+            "email_verified": True,
+            "name": user.full_name,
+        },
+    )
+
+    response = client.post(
+        "/api/auth/google",
+        json={"id_token": "mock-google-token"},
+    )
+
+    assert response.status_code == 403

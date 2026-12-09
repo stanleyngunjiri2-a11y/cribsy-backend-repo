@@ -162,6 +162,7 @@ def test_tenancy_payment_and_verification_code_serialization():
         "end_date": "2026-12-31",
         "status": "active",
         "monthly_rent": 28000,
+        "unit": None,
     }
     assert payment.method == "Mobile money"
     assert payment.status == "paid"

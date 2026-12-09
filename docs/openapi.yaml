@@ -1268,6 +1268,337 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+
+  /api/auth/google:
+    post:
+      tags:
+        - Authentication
+      operationId: googleLogin
+      summary: Sign in or register using Google
+      description: |-
+        Verifies a Google ID token. New accounts must provide a role and phone number.
+        A successful Google identity check starts Cribsy email verification.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id_token:
+                  type: string
+                role:
+                  type: string
+                  enum: [tenant, landlord]
+                phone:
+                  type: string
+              required:
+                - id_token
+      responses:
+        "200":
+          description: Google identity verified; email verification is required.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          description: Google sign-in is not configured or verification email could not be sent.
+        "502":
+          description: Google verification service is temporarily unavailable.
+  /api/properties/{property_id}/applications:
+    post:
+      tags:
+        - Applications
+      operationId: submitPropertyApplication
+      summary: Apply to rent a property
+      description: "**Who can call it:** tenant. The property must be approved and vacant."
+      parameters:
+        - name: property_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                message:
+                  type: string
+                  maxLength: 2000
+      security:
+        - bearerAuth: []
+      responses:
+        "201":
+          description: Application submitted.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: Property is occupied or the tenant already has an active tenancy or application.
+  /api/tenant/applications:
+    get:
+      tags:
+        - Applications
+      operationId: tenantApplications
+      summary: List my property applications
+      description: "**Who can call it:** tenant. Applications are returned newest first."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Tenant applications.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: true
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/landlord/applications:
+    get:
+      tags:
+        - Applications
+      operationId: landlordApplications
+      summary: List applications for my properties
+      description: "**Who can call it:** landlord. Applications are returned newest first."
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [pending, approved, rejected]
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Applications for properties owned by the landlord.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: true
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/landlord/applications/{application_id}:
+    patch:
+      tags:
+        - Applications
+      operationId: reviewPropertyApplication
+      summary: Approve or reject an application
+      description: "**Who can call it:** landlord who owns the property's listing. The tenant is notified."
+      parameters:
+        - name: application_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  enum: [approved, rejected]
+              required: [status]
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Application reviewed.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Application has already been reviewed.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/landlord/properties/{property_id}/units:
+    get:
+      tags:
+        - Property Units
+      operationId: listPropertyUnits
+      summary: List units in a property
+      description: "**Who can call it:** landlord who owns the property."
+      parameters:
+        - name: property_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Property units.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: true
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags:
+        - Property Units
+      operationId: createPropertyUnit
+      summary: Add a rentable unit
+      description: "**Who can call it:** landlord who owns an approved property."
+      parameters:
+        - name: property_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                unit_number:
+                  type: string
+                  maxLength: 80
+                monthly_rent:
+                  type: integer
+                  minimum: 1
+                bedrooms:
+                  type: integer
+                  minimum: 0
+                  default: 0
+                bathrooms:
+                  type: integer
+                  minimum: 0
+                  default: 0
+                description:
+                  type: string
+              required: [unit_number, monthly_rent]
+      security:
+        - bearerAuth: []
+      responses:
+        "201":
+          description: Unit created.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Property is not approved or the unit number already exists.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/landlord/applications/{application_id}/assign:
+    post:
+      tags:
+        - Applications
+      operationId: assignApprovedApplicant
+      summary: Assign an approved applicant to a unit
+      description: |-
+        **Who can call it:** landlord who owns the property.
+
+        The application must be approved. A successful assignment creates an active tenancy using the selected unit's monthly rent.
+      parameters:
+        - name: application_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                unit_id:
+                  type: integer
+                start_date:
+                  type: string
+                  format: date
+                end_date:
+                  type: string
+                  format: date
+              required: [unit_id, start_date, end_date]
+      security:
+        - bearerAuth: []
+      responses:
+        "201":
+          description: Applicant assigned and tenancy created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  tenancy:
+                    $ref: "#/components/schemas/Tenancy"
+                  application:
+                    type: object
+                    additionalProperties: true
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Application is not approved, applicant already has an active tenancy, or unit is occupied.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
 components:
   securitySchemes:
     bearerAuth:

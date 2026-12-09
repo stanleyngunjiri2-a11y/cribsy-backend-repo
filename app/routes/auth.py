@@ -17,6 +17,58 @@ URL_PREFIX = "/api/auth"
 CODE_MINUTES = 10
 
 
+def verify_google_id_token(token, client_id):
+    """Verify a Google ID token and return its trusted claims."""
+    from google.auth.transport import requests
+    from google.oauth2 import id_token
+
+    return id_token.verify_oauth2_token(
+        token,
+        requests.Request(),
+        audience=client_id,
+    )
+
+
+def start_email_verification(user):
+    """Create and email the six-digit second-factor verification code."""
+    code = f"{secrets.randbelow(1_000_000):06d}"
+
+    VerificationCode.query.filter_by(user_id=user.id, used=False).update(
+        {"used": True}
+    )
+
+    db.session.add(VerificationCode(
+        user_id=user.id,
+        code_hash=generate_password_hash(code),
+        expires_at=utcnow() + timedelta(minutes=CODE_MINUTES),
+    ))
+    db.session.commit()
+
+    email_sent = send_email(
+        user.email,
+        "Your Cribsy verification code",
+        f"Your code is {code}. It expires in {CODE_MINUTES} minutes.",
+    )
+
+    if not email_sent:
+        VerificationCode.query.filter_by(
+            user_id=user.id, used=False
+        ).update({"used": True})
+        db.session.commit()
+        return None
+
+    body = {
+        "verification_required": True,
+        "email": user.email,
+        "message": "Verification code sent.",
+    }
+
+    if current_app.config["SHOW_DEV_CODES"]:
+        body["dev_code"] = code
+
+    return body
+
+
 def reset_serializer():
     return URLSafeTimedSerializer(current_app.config["SECRET_KEY"], salt="password-reset")
 
@@ -69,33 +121,91 @@ def login():
     if user.status != "active":
         return error("This account has been suspended.", 403)
 
-    code = f"{secrets.randbelow(1_000_000):06d}"
-    VerificationCode.query.filter_by(user_id=user.id, used=False).update({"used": True})
-    db.session.add(VerificationCode(
-        user_id=user.id,
-        code_hash=generate_password_hash(code),
-        expires_at=utcnow() + timedelta(minutes=CODE_MINUTES),
-    ))
-    db.session.commit()
+    body = start_email_verification(user)
+    if body is None:
+        return error(
+            "We could not send your verification email. Please try again later.",
+            503,
+        )
+    return jsonify(body)
 
-    email_sent = send_email(
-        user.email,
-        "Your RentConnect verification code",
-        f"Your code is {code}. It expires in {CODE_MINUTES} minutes.",
-    )
 
-    if not email_sent:
-        # Invalidate the code so the user cannot verify with a code they never received.
-        VerificationCode.query.filter_by(user_id=user.id, used=False).update({"used": True})
+@bp.post("/google")
+def google_login():
+    """Verify Google identity, then require Cribsy's email verification code."""
+    if not current_app.config.get("GOOGLE_CLIENT_ID"):
+        return error("Google sign-in is not configured on this server.", 503)
+
+    data = json_body()
+    token = data.get("id_token")
+
+    if not isinstance(token, str) or not token.strip():
+        return error("A Google ID token is required.", 400)
+
+    try:
+        claims = verify_google_id_token(
+            token.strip(),
+            current_app.config["GOOGLE_CLIENT_ID"],
+        )
+    except ValueError:
+        return error("The Google sign-in token is invalid or expired.", 401)
+    except Exception:
+        current_app.logger.exception("Google token verification failed")
+        return error("Google sign-in is temporarily unavailable.", 502)
+
+    email = str(claims.get("email") or "").strip().lower()
+
+    if (
+        not is_email(email)
+        or claims.get("email_verified") is not True
+    ):
+        return error("Google must provide a verified email address.", 401)
+
+    user = User.query.filter_by(email=email).first()
+
+    if user is None:
+        role = data.get("role")
+        phone = str(data.get("phone") or "").strip()
+        full_name = str(claims.get("name") or "").strip()
+
+        fields = {}
+        if role not in ("tenant", "landlord"):
+            fields["role"] = "Choose tenant or landlord."
+        if len(phone) < 9:
+            fields["phone"] = "Enter a valid phone number."
+        if len(full_name) < 2:
+            fields["full_name"] = "Google did not provide a valid name."
+
+        if fields:
+            return error(
+                "Additional account details are required.",
+                400,
+                fields=fields,
+            )
+
+        user = User(
+            full_name=full_name[:120],
+            email=email,
+            phone=phone,
+            role=role,
+        )
+        # Google authenticates this account; the random password is never
+        # returned or used as a Google sign-in credential.
+        user.set_password(secrets.token_urlsafe(48))
+        db.session.add(user)
         db.session.commit()
+
+    if user.status != "active":
+        return error("This account has been suspended.", 403)
+
+    body = start_email_verification(user)
+    if body is None:
         return error(
             "We could not send your verification email. Please try again later.",
             503,
         )
 
-    body = {"verification_required": True, "email": user.email, "message": "Verification code sent."}
-    if current_app.config["SHOW_DEV_CODES"]:
-        body["dev_code"] = code
+    body["message"] = "Google identity verified. Complete email verification."
     return jsonify(body)
 
 
