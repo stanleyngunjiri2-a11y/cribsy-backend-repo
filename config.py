@@ -38,6 +38,9 @@ class Config:
 
     JWT_ACCESS_TOKEN_EXPIRES = timedelta(hours=8)
 
+    # Google OAuth: set GOOGLE_CLIENT_ID in the deployment environment.
+    GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
+
     database_url = (
         os.getenv("DATABASE_URL")
         or os.getenv("POSTGRES_URL")
