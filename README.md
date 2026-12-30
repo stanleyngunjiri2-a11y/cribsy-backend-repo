@@ -9,6 +9,7 @@ Flask REST API for a property-rental platform. It supports tenant and landlord a
 - JWT authentication with tenant, landlord, admin, and superadmin roles
 - Public property search and property details
 - Landlord dashboards, properties, tenants, tenancies, and rent payments
+- Landlord rent schedules, recurring invoices, expense tracking, and financial reports
 - Tenant dashboards, tenancy details, rent history, and maintenance requests
 - Maintenance status updates and optional maintenance photos
 - Admin and superadmin dashboards, account management, and property approval
@@ -176,11 +177,17 @@ Validation errors may include field-specific details:
 | Authentication    | `/api/auth/register`, `/api/auth/login`, `/api/auth/verify`, `/api/auth/forgot-password`, `/api/auth/reset-password`, `/api/auth/me`                             |
 | Public properties | `GET /api/meta`, `GET /api/properties`, `GET /api/properties/<property_id>`, `POST /api/properties/<property_id>/enquiries` |
 | Uploads           | `POST /api/uploads/image`                                                                                                                                        |
-| Landlord          | `/api/landlord/dashboard`, `/api/landlord/properties`, `/api/landlord/tenants`, `/api/landlord/tenancies`, `/api/landlord/payments`, `/api/landlord/maintenance` |
+| Landlord          | `/api/landlord/dashboard`, `/api/landlord/properties`, `/api/landlord/tenants`, `/api/landlord/tenancies`, `/api/landlord/payments`, `/api/landlord/rent-schedules`, `/api/landlord/invoices`, `/api/landlord/expenses`, `/api/landlord/financial-report`, `/api/landlord/maintenance` |
 | Tenant            | `/api/tenant/dashboard`, `/api/tenant/tenancy`, `/api/tenant/payments`, `/api/tenant/maintenance`                                                                |
 | Admin             | `/api/admin/stats`, `/api/admin/users`, `/api/admin/properties`                                                                                                  |
 
 The complete request and response specification is in [docs/openapi.yaml](docs/openapi.yaml).
+
+### Rent and financial management
+
+Landlords can create one active rent schedule per tenancy using `POST /api/landlord/rent-schedules`, then call its `generate-invoices` endpoint through the desired date. The operation is safe to retry; invoices are unique per schedule and billing-period start. Supported frequencies are weekly, monthly, quarterly, and annually. Monthly due days are configurable from 1 to 28; other frequencies are due at the start of each period. Paid payments on that tenancy are applied oldest-due-first, so invoice balances and statuses reflect payment additions and status changes without storing stale totals.
+
+Schedule edits affect invoices that have not yet been generated. Issued invoices are immutable, and a schedule with invoices cannot be deleted. Add, update, and remove expenses through `/api/landlord/expenses`; fetch inclusive date-range report totals from `/api/landlord/financial-report?from=YYYY-MM-DD&to=YYYY-MM-DD`. The report uses invoice issue dates, payment dates, and expense dates for their respective totals; net income is rent collected minus expenses.
 
 ### Administrator and superadmin roles
 
@@ -202,11 +209,11 @@ The interactive Swagger UI is served at [`http://localhost:5555/api/docs`](http:
 
 ## Database Migrations
 
-Flask-Migrate is initialized in the application and migration configuration is in `migrations/`. The repository currently has no migration revisions in `migrations/versions`, so `db.create_all()` is the documented local setup method. It creates tables in the PostgreSQL database configured by `DATABASE_URL`.
+Flask-Migrate is initialized in the application and migration configuration is in `migrations/`. For a fresh local database, `db.create_all()` creates the complete current schema. The migration chain assumes the core tables already exist and starts at revision `ef76663c825c`. Databases already tracked at that revision can apply the financial tables with `flask --app app.py db upgrade`. If an older database was created with `db.create_all()` and has no `alembic_version` table, first verify it already has the schema from revision `ef76663c825c`, then baseline it with `flask --app app.py db stamp ef76663c825c` before upgrading. Do not stamp an empty database.
 
 Changing `DATABASE_URL` does not copy records from an existing SQLite database. Export and import existing data separately before switching if it must be preserved.
 
-For a future migration workflow:
+For future schema changes:
 
 ```bash
 flask --app app.py db migrate -m "Describe the change"

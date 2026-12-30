@@ -1,5 +1,6 @@
 """Database models for RentConnect. See the diagram in README.md."""
 from datetime import datetime, timezone
+from sqlalchemy import Numeric
 
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -15,6 +16,7 @@ TENANCY_STATUSES = ("active", "notice", "ended")
 ACTIVE_TENANCY = ("active", "notice")  # a tenant still living in the property
 PAYMENT_STATUSES = ("paid", "pending", "overdue")
 PAYMENT_METHODS = ("Mobile money", "Bank transfer", "Cash")
+RENT_FREQUENCIES = ("weekly", "monthly", "quarterly", "annually")
 MAINTENANCE_STATUSES = ("pending", "in_progress", "resolved", "rejected")
 MAINTENANCE_CATEGORIES = (
     "Plumbing", "Electrical", "Appliances", "Doors and locks", "Pests", "Structural", "Other",
@@ -240,6 +242,95 @@ class RentPayment(db.Model):
             "reference": self.reference,
             "method": self.method,
             "status": self.status,
+        }
+
+
+class RentSchedule(db.Model):
+    """Recurring rent terms for one tenancy."""
+
+    __tablename__ = "rent_schedules"
+
+    id = db.Column(db.Integer, primary_key=True)
+    tenancy_id = db.Column(db.Integer, db.ForeignKey("tenancies.id"), nullable=False, index=True)
+    amount = db.Column(Numeric(12, 2), nullable=False)
+    frequency = db.Column(db.String(20), nullable=False, default="monthly")
+    start_date = db.Column(db.Date, nullable=False)
+    due_day = db.Column(db.Integer, nullable=False, default=1)
+    end_date = db.Column(db.Date)
+    status = db.Column(db.String(20), nullable=False, default="active")
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+    tenancy = db.relationship("Tenancy", backref="rent_schedules")
+    invoices = db.relationship("RentInvoice", back_populates="schedule")
+
+    def to_dict(self):
+        tenancy = self.tenancy
+        return {
+            "id": self.id,
+            "tenancy_id": self.tenancy_id,
+            "property": tenancy.property_id,
+            "property_id": tenancy.property_id,
+            "property_name": tenancy.property.name,
+            "unit_id": tenancy.unit_id,
+            "tenant": tenancy.tenant_id,
+            "tenant_name": tenancy.tenant.full_name,
+            "amount": float(self.amount),
+            "rent_amount": float(self.amount),
+            "frequency": self.frequency,
+            "start_date": iso(self.start_date),
+            "due_day": self.due_day,
+            "end_date": iso(self.end_date),
+            "status": self.status,
+        }
+
+
+class RentInvoice(db.Model):
+    """An immutable rent charge generated for one schedule period."""
+
+    __tablename__ = "rent_invoices"
+    __table_args__ = (
+        db.UniqueConstraint("schedule_id", "period_start", name="uq_rent_invoice_schedule_period"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    schedule_id = db.Column(db.Integer, db.ForeignKey("rent_schedules.id"), nullable=False, index=True)
+    period_start = db.Column(db.Date, nullable=False)
+    period_end = db.Column(db.Date, nullable=False)
+    issue_date = db.Column(db.Date, nullable=False)
+    due_date = db.Column(db.Date, nullable=False)
+    amount = db.Column(Numeric(12, 2), nullable=False)
+
+    schedule = db.relationship("RentSchedule", back_populates="invoices")
+
+
+class Expense(db.Model):
+    """An expense recorded by a landlord, optionally for a specific property."""
+
+    __tablename__ = "expenses"
+
+    id = db.Column(db.Integer, primary_key=True)
+    landlord_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    property_id = db.Column(db.Integer, db.ForeignKey("properties.id"), nullable=True, index=True)
+    category = db.Column(db.String(80), nullable=False)
+    amount = db.Column(Numeric(12, 2), nullable=False)
+    expense_date = db.Column(db.Date, nullable=False)
+    description = db.Column(db.Text, nullable=False, default="")
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+    landlord = db.relationship("User")
+    property = db.relationship("Property")
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "landlord_id": self.landlord_id,
+            "property": self.property_id,
+            "property_id": self.property_id,
+            "property_name": self.property.name if self.property else None,
+            "category": self.category,
+            "amount": float(self.amount),
+            "expense_date": iso(self.expense_date),
+            "description": self.description,
         }
 
 
